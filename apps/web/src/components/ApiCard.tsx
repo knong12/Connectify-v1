@@ -5,8 +5,7 @@ export default function ApiCard() {
     <section className="card">
       <h2>API Contract</h2>
       <p>
-        The web app only talks to the backend through an environment variable,
-        so we never hardcode ports into app logic again.
+        
       </p>
       <code>{apiUrl}</code>
     </section>

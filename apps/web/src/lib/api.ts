@@ -102,6 +102,7 @@ export function getApiUrl() {
   return apiUrl;
 }
 
+
 export async function fetchProfile(token: string) {
   const response = await fetch(`${apiUrl}/api/me`, {
     headers: {
@@ -117,6 +118,10 @@ export async function fetchProfile(token: string) {
   return response.json() as Promise<ProfileResponse>;
 }
 
+export type UserProfileResponse = ProfileResponse & {
+  viewer: { userId: string; isFollowing: boolean };
+};
+
 export async function fetchUserProfile(token: string, userId: string) {
   const response = await fetch(`${apiUrl}/api/users/${userId}`, {
     headers: {
@@ -129,7 +134,7 @@ export async function fetchUserProfile(token: string, userId: string) {
     throw new Error(text || 'Failed to load user profile.');
   }
 
-  return response.json() as Promise<ProfileResponse>;
+  return response.json() as Promise<UserProfileResponse>;
 }
 
 export async function fetchMatches(token: string) {

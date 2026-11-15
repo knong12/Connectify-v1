@@ -39,13 +39,14 @@ router.get('/', requireAuth, async (req, res) => {
 
   const user = await getUserProfileById(userId);
 
+
   if (!user) {
     res.status(404).json({ message: 'User not found.' });
     return;
   }
 
   res.json({
-    user: shapeUserProfile(user)
+    user: shapeUserProfile(user) //send back json for react 
   });
 });
 

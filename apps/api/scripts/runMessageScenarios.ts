@@ -50,6 +50,7 @@ let server: ReturnType<typeof createServer> | undefined;
 let migrationAttempted = false;
 let integrationSuite: { status: number | null; output: string } | null = null;
 const migrationChecks: Check[] = [];
+const profileFollowChecks: Check[] = [];
 const safeError = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
   return message.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, '[database URL redacted]')
@@ -68,6 +69,7 @@ try {
   ({ prisma } = await import('../src/lib/prisma.js'));
   const { createConversationRoutes } = await import('../src/routes/conversations.js');
   const { default: follows } = await import('../src/routes/follows.js');
+  const { default: users } = await import('../src/routes/users.js');
   const activeSchema = await prisma.$queryRawUnsafe<{ schema: string }[]>('SELECT current_schema() AS schema');
   assert.equal(activeSchema[0]?.schema, schemaName, 'Refusing tests outside the isolated schema');
   // Reapply the data migration to representative pre-upgrade records in this schema only.
@@ -97,6 +99,7 @@ try {
   app.use(express.json());
   app.use('/api/conversations', createConversationRoutes(() => {}));
   app.use('/api/follows', follows);
+  app.use('/api/users', users);
   app.use((_error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(500).json({ code: 'unexpected_test_server_error' });
   });
@@ -105,6 +108,38 @@ try {
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const origin = `http://127.0.0.1:${address.port}`;
+
+  const profileToken = jwt.sign({ userId: legacyIds[0] }, process.env.JWT_SECRET!, { expiresIn: '10m' });
+  const profileRequest = async (path: string, method = 'GET', authenticated = true) => {
+    const response = await fetch(`${origin}/api/${path}`, {
+      method, headers: authenticated ? { Authorization: `Bearer ${profileToken}` } : {},
+      signal: AbortSignal.timeout(10_000)
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  const profileCheck = (description: string, actual: unknown, expected: unknown) => {
+    const passed = JSON.stringify(actual) === JSON.stringify(expected);
+    profileFollowChecks.push({ description, actual, expected, passed });
+    assert.deepEqual(actual, expected, description);
+  };
+  const targetPath = `users/${legacyIds[1]}`;
+  profileCheck('Profile requires authentication', (await profileRequest(targetPath, 'GET', false)).status, 401);
+  const beforeFollow = (await profileRequest(targetPath)).data;
+  profileCheck('Profile identifies the authenticated viewer', beforeFollow.viewer.userId, legacyIds[0]);
+  profileCheck('Unfollowed profile shows initial Follow state', beforeFollow.viewer.isFollowing, false);
+  profileCheck('Follow endpoint succeeds', (await profileRequest(`follows/${legacyIds[1]}`, 'POST')).status, 201);
+  const afterFollow = (await profileRequest(targetPath)).data;
+  profileCheck('Following state persists on profile reload', afterFollow.viewer.isFollowing, true);
+  profileCheck('Follower list refresh includes viewer', afterFollow.user.followers.some((person: { id: string }) => person.id === legacyIds[0]), true);
+  profileCheck('Repeated follow is safe', (await profileRequest(`follows/${legacyIds[1]}`, 'POST')).status, 201);
+  profileCheck('Repeated follow creates no duplicate', await prisma.follow.count({ where: { followerId: legacyIds[0], followingId: legacyIds[1] } }), 1);
+  profileCheck('Unfollow endpoint succeeds', (await profileRequest(`follows/${legacyIds[1]}`, 'DELETE')).status, 200);
+  const afterUnfollow = (await profileRequest(targetPath)).data;
+  profileCheck('Unfollow state persists on profile reload', afterUnfollow.viewer.isFollowing, false);
+  profileCheck('Follower list removes viewer', afterUnfollow.user.followers.some((person: { id: string }) => person.id === legacyIds[0]), false);
+  const ownProfile = (await profileRequest(`users/${legacyIds[0]}`)).data;
+  profileCheck('Own-profile route identifies self', ownProfile.viewer.userId, ownProfile.user.id);
+  profileCheck('Self follow remains rejected', (await profileRequest(`follows/${legacyIds[0]}`, 'POST')).status, 400);
 
   for (const attempt of attempts) {
     const started = performance.now();
@@ -228,8 +263,10 @@ try {
   }
   if (process.argv.includes('--with-integration-tests')) {
     const suite = spawnSync(process.execPath, ['--import', 'tsx', '--test',
-      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts'
-    ], { cwd: root, env: { ...process.env, RUN_MESSAGING_DB_TESTS: '1' }, encoding: 'utf8', timeout: 90_000 });
+      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts', 'apps/api/tests/messagingLimits.test.ts'
+    ], { cwd: root, env: { ...process.env, RUN_MESSAGING_DB_TESTS: '1',
+      MESSAGING_LIMITS_REPORT_PATH: resolve(outputDirectory, 'messaging-limits-results.json')
+    }, encoding: 'utf8', timeout: 90_000 });
     integrationSuite = { status: suite.status, output: safeError(suite.error ?? '') + suite.stdout + suite.stderr };
     console.log(integrationSuite.output);
     if (suite.status !== 0) process.exitCode = 1;
@@ -259,7 +296,7 @@ try {
 }
 
 const result = {
-  policyVersion: 'persistent-consent-v2', migrationChecks, integrationSuite,
+  policyVersion: 'persistent-consent-v2', migrationChecks, profileFollowChecks, integrationSuite,
   startedAt, finishedAt: new Date().toISOString(), method: 'Automated HTTP + real PostgreSQL integration',
   humanTesters: 0, humanTaskAttempts: 0, automatedRounds: 5,
   scope: 'Real Express routes, auth middleware, follow operations, messaging services and isolated PostgreSQL schema. No browser usability, real Spotify, or live socket delivery measured.',

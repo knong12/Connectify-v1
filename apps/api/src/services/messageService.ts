@@ -51,7 +51,6 @@ export async function conversationPreview(userId: string, id: string) {
 }
 
 export async function listConversations(userId: string, before?: string, folder: 'inbox' | 'requests' = 'inbox') {
-  // Conversation creation time is stable, unlike last-message time, so paging cannot skip bumped threads.
   const incomingRequest = { status: 'pending' as const, requesterId: { not: userId } };
   const folderWhere: Prisma.ConversationWhereInput = folder === 'requests' ? incomingRequest : {
     NOT: { status: { in: ['pending', 'declined'] }, requesterId: { not: userId } }
@@ -71,6 +70,7 @@ export async function listConversations(userId: string, before?: string, folder:
   const requestTotal = await prisma.conversation.count({ where: { ...memberWhere(userId), ...incomingRequest } });
   return { userId, conversations, unreadTotal, requestTotal, nextCursor: rows.length > 30 ? page.at(-1)!.id : null };
 }
+
 
 export async function startConversation(userId: string, otherId: string) {
   if (userId === otherId) throw new MessagingError(400, 'self_message', 'Choose another person to message.');

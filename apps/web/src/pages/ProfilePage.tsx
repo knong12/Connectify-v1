@@ -8,6 +8,7 @@ import {
 } from '../lib/api';
 import ProfileActions from '../components/ProfileActions';
 import ProfileMessageButton from '../components/ProfileMessageButton';
+import ProfileFollowButton from '../components/ProfileFollowButton';
 
 const tokenStorageKey = 'connectify_app_token';
 const timeRangeLabels: Record<SpotifyTimeRange, string> = {
@@ -20,7 +21,7 @@ type LoadState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; profile: ProfileResponse['user'] };
+  | { status: 'ready'; profile: ProfileResponse['user']; viewer: { userId: string; isFollowing: boolean } | null };
 
 function saveTokenFromUrl() {
   const url = new URL(window.location.href);
@@ -72,14 +73,18 @@ export default function ProfilePage() {
     setState({ status: 'loading' });
     let cancelled = false;
 
-    const profileRequest = routeUserId ? fetchUserProfile(token, routeUserId) : fetchProfile(token);
+    
+    const profileRequest = routeUserId
+      ? fetchUserProfile(token, routeUserId)
+      : fetchProfile(token).then((data) => ({ ...data, viewer: null }));
 
     profileRequest
       .then((data) => {
         if (cancelled) return;
         setState({
           status: 'ready',
-          profile: data.user
+          profile: data.user,
+          viewer: data.viewer
         });
       })
       .catch((error) => {
@@ -117,14 +122,21 @@ export default function ProfilePage() {
   }
 
   const { profile } = state;
+  const isOwnProfile = !state.viewer || state.viewer.userId === profile.id;
   const displayedArtists = profile.favoriteArtistsByRange[activeTimeRange] ?? [];
   const displayedTracks = profile.favoriteTracksByRange[activeTimeRange] ?? [];
 
   return (
     <div className="stack">
       {backButton}
-      {isViewingOtherProfile && <ProfileMessageButton key={profile.id} userId={profile.id} />}
-      {!isViewingOtherProfile && (
+      {!isOwnProfile && <div className="profile-contact-actions">
+        <ProfileFollowButton key={profile.id} userId={profile.id} displayName={profile.displayName}
+          initialFollowing={state.viewer!.isFollowing}
+          onUpdated={(data) => setState((previous) => previous.status === 'ready' && previous.profile.id === data.user.id
+            ? { status: 'ready', profile: data.user, viewer: data.viewer } : previous)} />
+        <ProfileMessageButton key={profile.id} userId={profile.id} />
+      </div>}
+      {isOwnProfile && (
         <div className="profile-toolbar">
           {location.state?.profileSaved ? <p role="status" className="profile-save-notice">Profile changes saved.</p> : <span />}
           <ProfileActions />
@@ -147,25 +159,18 @@ export default function ProfilePage() {
             <p className="eyebrow">Synced Profile</p>
             <h2>{profile.displayName}</h2>
             <p className="profile-description">
-              {isViewingOtherProfile
+              {!isOwnProfile
                 ? `${profile.displayName}'s page blends synced Spotify favorites with personal notes so you can understand their music taste faster.`
                 : ''}
             </p>
             {profile.bio ? <p className="profile-bio">{profile.bio}</p> : null}
-            <div className="pill-row">
-              <span className="pill pill-success">
-                {isViewingOtherProfile ? 'Shared profile view' : 'Spotify Connected'}
-              </span>
-              <span className="pill">{timeRangeLabels[activeTimeRange]} artists: {displayedArtists.length}</span>
-              <span className="pill">{timeRangeLabels[activeTimeRange]} tracks: {displayedTracks.length}</span>
-            </div>
           </div>
         </div>
         <div className="profile-sidecard">
           <p className="eyebrow">Quick Read</p>
-          <h3>{isViewingOtherProfile ? `${profile.displayName}'s taste profile` : 'Your taste profile'}</h3>
+          <h3>{!isOwnProfile ? `${profile.displayName}'s taste profile` : 'Your taste profile'}</h3>
           <p className="muted">
-            {isViewingOtherProfile
+            {!isOwnProfile
               ? 'What defines me?'
               : 'What defines you?'}
           </p>

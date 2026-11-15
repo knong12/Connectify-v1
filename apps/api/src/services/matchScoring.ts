@@ -50,6 +50,7 @@ export function compareMusicProfiles(yours: MusicProfile, theirs: MusicProfile) 
       counts.yourTracks = yourIds.size;
       counts.theirTracks = theirIds.size;
     }
+
     for (const range of timeRanges) {
       const yourItems = yourIndex[range];
       const theirItems = theirIndex[range];
@@ -83,7 +84,7 @@ export function compareMusicProfiles(yours: MusicProfile, theirs: MusicProfile) 
   const limitedData = Math.min(counts.yourArtists + counts.yourTracks, counts.theirArtists + counts.theirTracks) < 10 ||
     signals.some((signal) => signal.yourCount === 0 || signal.theirCount === 0);
   return {
-    // Preserve the original fixed-point score, including its floor for zero overlap.
+    //keep 8 as default score to keep let everyone have matches in the case someone has a 0
     score: Math.min(100, Math.max(8, rawScore)),
     rawScore,
     explanation: {

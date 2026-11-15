@@ -10,7 +10,7 @@ const spotifyScopes = [
 ];
 
 const spotifyTimeRanges = ['short_term', 'medium_term', 'long_term'] as const;
-const spotifyTopItemsLimit = 50;
+const spotifyTopItemsLimit = 50; //this is the max
 type SpotifyTimeRange = (typeof spotifyTimeRanges)[number];
 
 type SpotifyArtist = {
@@ -169,7 +169,7 @@ export async function refreshSpotifyTokens(refreshToken: string): Promise<Spotif
   return parseSpotifyResponse<SpotifyTokenResponse>(response, 'Spotify refresh failed.');
 }
 
-// Only used for the playlist owned by the signed-in user, never for a match's credentials.
+// only used for the playlist owned by the signed-in use
 export async function spotifyPlaylistRequest<T>(userId: string, path: string, options: RequestInit = {}): Promise<T> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: {
     spotifyAccessToken: true, spotifyRefreshToken: true, spotifyScopes: true
@@ -237,6 +237,7 @@ export async function syncUserMusicData(userId: string): Promise<void> {
   await syncTopMusicData(userId, tokens.access_token);
 }
 
+
 export async function syncTopMusicData(userId: string, accessToken: string): Promise<void> {
   const artistResponses = await Promise.all(
     spotifyTimeRanges.map(async (timeRange) => ({
@@ -291,6 +292,7 @@ export async function syncTopMusicData(userId: string, accessToken: string): Pro
         .map((track) => [track.id, track])
     ).values()
   ];
+
 
   await prisma.$transaction(async (tx) => {
     await tx.userFavoriteArtist.deleteMany({ where: { userId } });

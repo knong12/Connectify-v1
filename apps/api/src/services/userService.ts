@@ -1,8 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 
 export async function getUserProfileById(userId: string) {
-  // Step 8:
-  // Once auth middleware is in place, this will power GET /api/me.
+  // GET /api/me.
   return prisma.user.findUnique({
     where: { id: userId },
     include: {

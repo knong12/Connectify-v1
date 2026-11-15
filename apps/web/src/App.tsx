@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 
 //Import routing tools for navigation and rendering
-import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { ArrowRight, RotateCw } from 'lucide-react';
+import { useAppSession, type SessionStatus } from './lib/useAppSession';
+import { getApiUrl } from './lib/api'; //access to spotify sign in method
 
 
 //Import application pages
@@ -12,11 +15,22 @@ import ProfilePage from './pages/ProfilePage';
 import EditProfilePage from './pages/EditProfilePage';
 import MessagesPage from './pages/MessagesPage';
 
+
 //Import shared messaging and messaging navigation link
 import { MessagingProvider, MessagesNavLink } from './components/MessagingProvider';
 
 //key saved for users theme (light or dark)
 const themeStorageKey = 'connectify_theme';
+
+function ProtectedPages({ status, retry }: { status: SessionStatus; retry: () => void }) {
+  if (status === 'checking') return <section className="session-state" role="status"><h2>Checking your session...</h2></section>;
+  if (status === 'error') return <section className="session-state" role="alert">
+    <h2>We couldn't check your session.</h2><p>Check your connection and try again. Your login has not been removed.</p>
+    <button className="button" type="button" onClick={retry}><RotateCw size={16} aria-hidden="true" />Try again</button>
+    <Link to="/">Back to Home</Link>
+  </section>;
+  return status === 'signedIn' ? <Outlet /> : <Navigate to="/?signin=required#signin" replace />;
+}
 
 //Reads saved theme, Returns light, dark or null if invalid
 function readThemePreference(): 'light' | 'dark' | null {
@@ -31,8 +45,9 @@ function readThemePreference(): 'light' | 'dark' | null {
 // Main component for app layout, navigation, theme and routes
 export default function App() {
   //Read current URL (location) and function for navigating pages
-  const location = useLocation();
-  const navigate = useNavigate();
+  const session = useAppSession();
+  const isHome = useLocation().pathname === '/';
+  const isSignedIn = session.status === 'signedIn';
 
   //Load theme preference
   const [themePreference, setThemePreference] = useState(readThemePreference);
@@ -72,53 +87,20 @@ export default function App() {
   }
 
 
-  //Token validation and store
-  const [isSignedIn, setIsSignedIn] = useState(() =>
-    Boolean(localStorage.getItem('connectify_app_token'))
-  );
-
-  //fetch and recheck token
-  useEffect(() => {
-    setIsSignedIn(Boolean(localStorage.getItem('connectify_app_token')));
-  }, [location.pathname, location.search]);
-
-  //Keep sign in state synced when pages change
-  useEffect(() => {
-    function handleStorageChange(event: StorageEvent) {
-      if (event.key !== 'connectify_app_token' && event.key !== null) {
-        return;
-      }
-
-      const signedIn = Boolean(localStorage.getItem('connectify_app_token'));
-      setIsSignedIn(signedIn);
-      if (!signedIn) {
-        navigate('/', { replace: true });
-      }
-    }
-
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [navigate]);
-
-  //Handling logout, remove local app token, update and refresh UI and redirect to home page
-  function handleLogout() {
-    localStorage.removeItem('connectify_app_token'); //token removal
-    setIsSignedIn(false); //logout
-    navigate('/', { replace: true }); //renavigate
-  }
 //Display current UI 
   return (
-    <MessagingProvider token={isSignedIn ? localStorage.getItem('connectify_app_token') : null}>
-    <div className="app-shell">
+    <MessagingProvider key={isSignedIn ? session.token : 'signed-out'} token={isSignedIn ? session.token : null}>
+    <div className={isHome ? 'app-shell home-shell' : 'app-shell'}>
       <header className="topbar">
         <div>
-          <h1>Connectify</h1>
+          <Link className="brand-link" to="/" aria-label="Connectify home">Connectify<span aria-hidden="true">.</span></Link>
         </div>
-        <nav className="nav">
-          <NavLink to="/">Home</NavLink>
-          <NavLink to="/profile">Profile</NavLink>
-          <NavLink to="/matches">Matches</NavLink>
+        <nav className="nav" aria-label="Main navigation">
+          <NavLink to="/" end>Home</NavLink>
+          {isSignedIn && <NavLink to="/profile">Profile</NavLink>}
+          {isSignedIn && <NavLink to="/matches">Matches</NavLink>}
           {isSignedIn && <MessagesNavLink />}
+          {!isSignedIn && <a href="/#features">Explore</a>}
           <button
             className="theme-toggle"
             type="button"
@@ -131,15 +113,20 @@ export default function App() {
             Dark mode
           </button>
           {isSignedIn ? (
-            <button className="logout-button" onClick={handleLogout} type="button">
+            <button className="logout-button" onClick={session.logout} type="button">
               Log out
             </button>
+          ) : session.status !== 'checking' ? (
+            <a className="nav-signin" href={`${getApiUrl()}/api/auth/spotify`}>
+              Sign in <ArrowRight size={15} aria-hidden="true" />
+            </a>
           ) : null}
         </nav>
       </header>
       <main className="page">
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<HomePage sessionStatus={session.status} retrySession={session.retry} />} />
+          <Route element={<ProtectedPages status={session.status} retry={session.retry} />}>
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/profile/edit" element={<EditProfilePage />} />
           <Route path="/profile/:userId" element={<ProfilePage />} />
@@ -147,6 +134,8 @@ export default function App() {
           <Route path="/mix/:userId" element={<MixPage />} />
           <Route path="/messages" element={<MessagesPage />} />
           <Route path="/messages/:conversationId" element={<MessagesPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
     </div>

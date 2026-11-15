@@ -10,7 +10,6 @@ export async function upsertUserFromSpotify(
   profile: SpotifyProfile,
   tokens: SpotifyTokenResponse
 ) {
-  // Step 5:
   // Keep this function as the only place that writes Spotify user identity data.
   return prisma.user.upsert({
     where: {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, Headphones, Info, ListMusic, Music2, UserCheck, UserPlus } from 'lucide-react';
 import { fetchMatches, followUser, type MatchesResponse, type SharedMusicItem, unfollowUser } from '../lib/api';
+import ProfileMessageButton from '../components/ProfileMessageButton';
 
 type Match = MatchesResponse['matches'][number];
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } |
@@ -77,6 +78,7 @@ function MatchCard({ match, pending, error, onFollow }: {
     <footer className="overlap-actions">
       <Link to={`/mix/${encodeURIComponent(match.userId)}`} className="button button-ghost"><ListMusic size={16} aria-hidden="true" />Create a mix</Link>
       <Link to={`/profile/${encodeURIComponent(match.userId)}`} className="button button-ghost">View profile<ArrowUpRight size={16} aria-hidden="true" /></Link>
+      <ProfileMessageButton userId={match.userId} />
       <button className={match.isFollowing ? 'button button-secondary' : 'button'} type="button" disabled={pending} onClick={onFollow}>
         {match.isFollowing ? <UserCheck size={16} aria-hidden="true" /> : <UserPlus size={16} aria-hidden="true" />}
         {pending ? 'Updating...' : match.isFollowing ? 'Unfollow' : 'Follow'}
