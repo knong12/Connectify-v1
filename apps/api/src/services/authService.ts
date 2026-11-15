@@ -38,7 +38,7 @@ export async function upsertUserFromSpotify(
 }
 
 export async function finishSpotifyLogin(profile: SpotifyProfile, tokens: SpotifyTokenResponse) {
-  const user = await upsertUserFromSpotify(profile, tokens);
+  const user = await upsertUserFromSpotify(profile, tokens); //creates 
 
   await syncUserMusicData(user.id);
 
