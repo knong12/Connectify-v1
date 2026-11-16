@@ -35,8 +35,8 @@ const mergeConversations = (previous: Conversation[], incoming: Conversation[]) 
   for (const conversation of incoming) indexed.set(conversation.id, conversation);
   return [...indexed.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 };
-const isRequest = (conversation: Conversation) => conversation.status === 'pending' && conversation.requestDirection === 'incoming';
-const isInbox = (conversation: Conversation) => !isRequest(conversation) &&
+const isRequest = (conversation: Conversation) => !conversation.isBlocked && conversation.status === 'pending' && conversation.requestDirection === 'incoming';
+const isInbox = (conversation: Conversation) => !(conversation.status === 'pending' && conversation.requestDirection === 'incoming') &&
   !(conversation.status === 'declined' && conversation.requestDirection === 'incoming');
 
 export function MessagingProvider({ token, children }: { token: string | null; children: ReactNode }) {
@@ -88,8 +88,11 @@ export function MessagingProvider({ token, children }: { token: string | null; c
       for (const listener of listeners.current) listener(message);
       void refresh(message.conversationId);
     });
-    socket.on('inbox:changed', (payload?: { conversationId?: string }) => { void refresh(payload?.conversationId); });
-    const focus = () => { void refresh(); };
+    socket.on('inbox:changed', (payload?: { conversationId?: string; permissionsChanged?: boolean }) => {
+      if (payload?.permissionsChanged) setState(previous => ({ ...previous, version: previous.version + 1 }));
+      void refresh(payload?.conversationId);
+    });
+    const focus = () => { setState(previous => ({ ...previous, version: previous.version + 1 })); void refresh(); };
     window.addEventListener('focus', focus);
     return () => { socket.disconnect(); window.removeEventListener('focus', focus); };
   }, [token, refresh]);

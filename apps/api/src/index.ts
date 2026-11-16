@@ -11,6 +11,7 @@ import matchesRoutes from './routes/matches.js';
 import meRoutes from './routes/me.js';
 import usersRoutes from './routes/users.js';
 import mixRoutes from './routes/mixes.js';
+import { createBlockRoutes } from './routes/blocks.js';
 
 
 //create backend server and messaging server
@@ -33,6 +34,9 @@ app.use('/api/me', meRoutes);
 app.use('/api/matches', matchesRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/mixes', mixRoutes);
+app.use('/api/blocks', createBlockRoutes((users, event, payload) => {
+  messaging.to(users.map((id) => `user:${id}`)).emit(event, payload);
+}));
 app.use('/api/conversations', createConversationRoutes((users, event, payload) => {
   messaging.to(users.map((id) => `user:${id}`)).emit(event, payload);
 }));

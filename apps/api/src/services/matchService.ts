@@ -1,7 +1,9 @@
 import { prisma } from '../lib/prisma.js';
 import { compareMusicProfiles, type MusicProfile } from './matchScoring.js';
+import { getBlockedPairIds } from './blockService.js';
 
 export async function rankMatches(userId: string) {
+  const blockedIds = new Set(await getBlockedPairIds(userId));
   const users = await prisma.user.findMany({
     //quries to the database for favorite artists and tracks
     select: {
@@ -30,7 +32,7 @@ export async function rankMatches(userId: string) {
   const yourProfile = toProfile(current);
   const following = new Set(current.following.map((entry) => entry.followingId));
 
-  return users.filter((user) => user.id !== userId).map((user) => {
+  return users.filter((user) => user.id !== userId && !blockedIds.has(user.id)).map((user) => {
     const comparison = compareMusicProfiles(yourProfile, toProfile(user));
     return {
       userId: user.id, displayName: user.displayName, spotifyUserId: user.spotifyUserId,

@@ -263,7 +263,7 @@ try {
   }
   if (process.argv.includes('--with-integration-tests')) {
     const suite = spawnSync(process.execPath, ['--import', 'tsx', '--test',
-      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts', 'apps/api/tests/messagingLimits.test.ts'
+      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts', 'apps/api/tests/messagingLimits.test.ts', 'apps/api/tests/blocking.test.ts'
     ], { cwd: root, env: { ...process.env, RUN_MESSAGING_DB_TESTS: '1',
       MESSAGING_LIMITS_REPORT_PATH: resolve(outputDirectory, 'messaging-limits-results.json')
     }, encoding: 'utf8', timeout: 90_000 });

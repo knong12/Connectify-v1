@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
+import { BlockingError } from '../services/blockService.js';
 import { listConversations, listMessages, startConversation, sendMessage, markConversationRead, conversationPreview, respondToRequest, MessagingError } from '../services/messageService.js';
 
 type Notify = (userIds: string[], event: 'message:new' | 'inbox:changed', payload?: unknown) => void;
@@ -72,7 +73,7 @@ export function createConversationRoutes(notify: Notify) {
 
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof z.ZodError) { res.status(400).json({ code: 'invalid_input', message: 'Check your message and try again. Messages must contain 1-2000 characters.' }); return; }
-    if (error instanceof MessagingError) {
+    if (error instanceof MessagingError || error instanceof BlockingError) {
       if (error.status === 429) res.set('Retry-After', '60');
       res.status(error.status).json({ code: error.code, message: error.message }); return;
     }

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
+import { assertContactAllowed, getBlockState, getBlockedPairIds, lockUserPair } from './blockService.js';
 
 export class MessagingError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -37,20 +38,26 @@ export async function conversationPreview(userId: string, id: string) {
   });
   if (!conversation) throw new MessagingError(404, 'not_found', 'Conversation not found.');
   const otherUser = conversation.memberAId === userId ? conversation.memberB : conversation.memberA;
-  const mutual = conversation.status === 'mutual' && await areMutualFollowers(userId, otherUser.id);
-  const requiresRequest = conversation.status === 'mutual' && !mutual && conversation.messages.length === 0;
+  const block = await getBlockState(userId, otherUser.id);
+  const mutual = conversation.status === 'mutual' && !conversation.consentRequired && await areMutualFollowers(userId, otherUser.id);
+  const requiresRequest = conversation.status === 'mutual' && !mutual &&
+    (conversation.consentRequired || conversation.messages.length === 0);
+  const hasIntroduction = !!conversation.messages[0] && conversation.messages[0].id > conversation.requestBaselineId;
   return {
     id: conversation.id, otherUser, updatedAt: conversation.updatedAt,
     status: conversation.status,
     requestDirection: conversation.requesterId ? (conversation.requesterId === userId ? 'outgoing' : 'incoming') : null,
-    lastMessage: conversation.messages[0] ?? null, unreadCount: conversation._count.messages,
+    ...block,
+    lastMessage: conversation.messages[0] ?? null, unreadCount: block.isBlocked ? 0 : conversation._count.messages,
     requiresRequest,
-    canSend: conversation.status === 'accepted' || mutual || requiresRequest ||
-      (conversation.status === 'pending' && conversation.requesterId === userId && conversation.messages.length === 0)
+    canSend: !block.isBlocked && (conversation.status === 'accepted' || mutual || requiresRequest ||
+      (conversation.status === 'pending' && conversation.requesterId === userId && !hasIntroduction))
   };
 }
 
 export async function listConversations(userId: string, before?: string, folder: 'inbox' | 'requests' = 'inbox') {
+  const blockedIds = await getBlockedPairIds(userId);
+  const contactVisible = { memberAId: { notIn: blockedIds }, memberBId: { notIn: blockedIds } };
   const incomingRequest = { status: 'pending' as const, requesterId: { not: userId } };
   const folderWhere: Prisma.ConversationWhereInput = folder === 'requests' ? incomingRequest : {
     NOT: { status: { in: ['pending', 'declined'] }, requesterId: { not: userId } }
@@ -58,16 +65,16 @@ export async function listConversations(userId: string, before?: string, folder:
   const cursor = before ? await requireConversation(userId, before) : null;
   // A resolved request may leave its folder; its creation-time position remains valid.
   const rows = await prisma.conversation.findMany({
-    where: { AND: [memberWhere(userId), folderWhere, ...(cursor ? [{ OR: [
+    where: { AND: [memberWhere(userId), folderWhere, ...(folder === 'requests' ? [contactVisible] : []), ...(cursor ? [{ OR: [
       { createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }
     ] }] : [])] }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 31
   });
   const page = rows.slice(0, 30);
   const conversations = await Promise.all(page.map((row) => conversationPreview(userId, row.id)));
   const unreadTotal = await prisma.message.count({
-    where: { senderId: { not: userId }, readAt: null, conversation: { ...memberWhere(userId), status: { in: ['mutual', 'accepted'] } } }
+    where: { senderId: { not: userId, notIn: blockedIds }, readAt: null, conversation: { ...memberWhere(userId), status: { in: ['mutual', 'accepted'] } } }
   });
-  const requestTotal = await prisma.conversation.count({ where: { ...memberWhere(userId), ...incomingRequest } });
+  const requestTotal = await prisma.conversation.count({ where: { ...memberWhere(userId), ...incomingRequest, ...contactVisible } });
   return { userId, conversations, unreadTotal, requestTotal, nextCursor: rows.length > 30 ? page.at(-1)!.id : null };
 }
 
@@ -77,14 +84,18 @@ export async function startConversation(userId: string, otherId: string) {
   if (!await prisma.user.findUnique({ where: { id: otherId }, select: { id: true } })) {
     throw new MessagingError(404, 'not_found', 'User not found.');
   }
-  const mutual = await areMutualFollowers(userId, otherId);
   const [memberAId, memberBId] = [userId, otherId].sort();
   const pair = { memberAId_memberBId: { memberAId, memberBId } };
   let conversation;
   try {
-    conversation = await prisma.conversation.upsert({ where: pair, create: {
+    conversation = await prisma.$transaction(async tx => {
+      await lockUserPair(tx, userId, otherId);
+      await assertContactAllowed(userId, otherId, tx);
+      const mutual = await areMutualFollowers(userId, otherId, tx);
+      return tx.conversation.upsert({ where: pair, create: {
       memberAId, memberBId, status: mutual ? 'mutual' : 'pending', requesterId: mutual ? null : userId
-    }, update: {} });
+      }, update: {} });
+    });
   } catch (error) {
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
     conversation = await prisma.conversation.findUniqueOrThrow({ where: pair });
@@ -94,11 +105,16 @@ export async function startConversation(userId: string, otherId: string) {
 
 export async function respondToRequest(userId: string, id: string, decision: 'accepted' | 'declined') {
   const conversation = await requireConversation(userId, id);
+  const otherId = conversation.memberAId === userId ? conversation.memberBId : conversation.memberAId;
   if (!conversation.requesterId || conversation.requesterId === userId) {
     throw new MessagingError(403, 'recipient_required', 'Only the recipient can respond to this request.');
   }
-  const result = await prisma.conversation.updateMany({
-    where: { id, status: 'pending', requesterId: conversation.requesterId }, data: { status: decision }
+  const result = await prisma.$transaction(async tx => {
+    await lockUserPair(tx, userId, otherId);
+    await assertContactAllowed(userId, otherId, tx);
+    return tx.conversation.updateMany({
+      where: { id, status: 'pending', requesterId: conversation.requesterId }, data: { status: decision, consentRequired: false }
+    });
   });
   if (!result.count) {
     const current = await requireConversation(userId, id);
@@ -121,15 +137,10 @@ export async function sendMessage(userId: string, conversationId: string, input:
   const data = sendMessageSchema.parse(input);
   const conversation = await requireConversation(userId, conversationId);
   const otherId = conversation.memberAId === userId ? conversation.memberBId : conversation.memberAId;
-  const existing = await prisma.message.findUnique({ where: { senderId_clientMessageId: {
-    senderId: userId, clientMessageId: data.clientMessageId
-  } } });
-  if (existing) {
-    if (existing.conversationId !== conversationId || existing.body !== data.body) throw new MessagingError(409, 'duplicate_id', 'Please start a new message.');
-    return { message: existing, members: [userId, otherId] };
-  }
   try {
     const message = await prisma.$transaction(async (tx) => {
+      await lockUserPair(tx, userId, otherId);
+      await assertContactAllowed(userId, otherId, tx);
       // Serialize sends and request decisions so only one introduction can be saved.
       await tx.$queryRaw`SELECT "id" FROM "Conversation" WHERE "id" = ${conversationId} FOR UPDATE`;
       const current = await tx.conversation.findUniqueOrThrow({ where: { id: conversationId } });
@@ -143,11 +154,11 @@ export async function sendMessage(userId: string, conversationId: string, input:
       if (current.status === 'declined') throw new MessagingError(403, 'request_declined', 'This message request was declined.');
       if (current.status === 'pending') {
         if (current.requesterId !== userId) throw new MessagingError(403, 'request_pending', 'Accept this request before replying.');
-        if (await tx.message.count({ where: { conversationId } })) {
+        if (await tx.message.count({ where: { conversationId, id: { gt: current.requestBaselineId } } })) {
           throw new MessagingError(403, 'request_pending', 'Your request is pending. Wait for it to be accepted before sending another message.');
         }
       } else if (current.status === 'mutual') {
-        if (await areMutualFollowers(userId, otherId, tx)) {
+        if (!current.consentRequired && await areMutualFollowers(userId, otherId, tx)) {
           // Establish lasting permission atomically with the first valid mutual message.
           await tx.conversation.update({ where: { id: conversationId }, data: { status: 'accepted' } });
         } else {
@@ -162,10 +173,7 @@ export async function sendMessage(userId: string, conversationId: string, input:
     return { message, members: [userId, otherId] };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      const saved = await prisma.message.findUnique({ where: { senderId_clientMessageId: {
-        senderId: userId, clientMessageId: data.clientMessageId
-      } } });
-      if (saved?.conversationId === conversationId && saved.body === data.body) return { message: saved, members: [userId, otherId] };
+      throw new MessagingError(409, 'duplicate_id', 'Please start a new message.');
     }
     throw error;
   }

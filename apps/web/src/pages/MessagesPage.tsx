@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowDown, ArrowUpRight, Check, X, MessageCircle, RefreshCw, Send } from 'lucide-react';
 import { useMessaging } from '../components/MessagingProvider';
+import ConversationOptions from '../components/ConversationOptions';
+import BlockedAccounts from '../components/BlockedAccounts';
 import { ChatRequestError, getConversation, getMessages, markRead, postMessage, respondToRequest, type ChatMessage, type ChatPerson, type Conversation } from '../lib/messaging';
 
 type Outgoing = { clientMessageId: string; body: string; conversationId: string; status: 'sending' | 'failed' };
@@ -49,10 +51,10 @@ export default function MessagesPage() {
   const draft = drafts[conversationId ?? ''] ?? '';
   const pending = outbox.filter((message) => message.conversationId === conversationId);
   const canSend = !!knownConversation?.canSend && !!userId && !expired;
-  const incomingRequest = knownConversation?.status === 'pending' && knownConversation.requestDirection === 'incoming';
+  const incomingRequest = !knownConversation?.isBlocked && knownConversation?.status === 'pending' && knownConversation.requestDirection === 'incoming';
   const outgoingRequest = !!knownConversation?.requiresRequest ||
     (knownConversation?.status === 'pending' && knownConversation.requestDirection === 'outgoing');
-  const canCompose = canSend && !(outgoingRequest && (view.messages.length > 0 || pending.length > 0));
+  const canCompose = canSend && !(outgoingRequest && pending.length > 0);
   const visibleConversations = folder === 'requests' ? requests : conversations;
   const folderCursor = folder === 'requests' ? requestCursor : nextCursor;
 
@@ -145,7 +147,7 @@ export default function MessagesPage() {
       if (activeToken.current !== token) return;
       setOutbox((previous) => previous.map((entry) => entry.clientMessageId === outgoing.clientMessageId ? { ...entry, status: 'failed' } : entry));
       if (activeId.current === outgoing.conversationId) setSendError(error instanceof Error ? error.message : 'Message not sent. Please retry.');
-      if (error instanceof ChatRequestError && ['mutual_follow_required', 'request_pending', 'request_declined'].includes(error.code)) void refresh(outgoing.conversationId);
+      if (error instanceof ChatRequestError && ['mutual_follow_required', 'request_pending', 'request_declined', 'contact_unavailable'].includes(error.code)) void refresh(outgoing.conversationId);
     }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -183,7 +185,7 @@ export default function MessagesPage() {
     {expired && <p role="alert"><Link to="/">Sign in again</Link> to reconnect to messaging.</p>}
     <div className={`chat-workspace ${conversationId ? 'has-active-thread' : ''}`}>
       <aside className="chat-inbox" aria-label="Conversations">
-        <div className="chat-inbox-heading"><h3>Conversations</h3><button type="button" className="chat-icon-button" title="Refresh conversations" aria-label="Refresh conversations" onClick={() => void refresh()}><RefreshCw size={16} /></button></div>
+        <div className="chat-inbox-heading"><h3>Conversations</h3><div className="chat-inbox-tools"><BlockedAccounts token={token} onChanged={() => refresh(conversationId)} /><button type="button" className="chat-icon-button" title="Refresh conversations" aria-label="Refresh conversations" onClick={() => void refresh()}><RefreshCw size={16} /></button></div></div>
         <div className="chat-folder-tabs" role="group" aria-label="Message folders">
           <button type="button" aria-pressed={folder === 'inbox'} onClick={() => setFolder('inbox')}>Inbox</button>
           <button type="button" aria-pressed={folder === 'requests'} onClick={() => setFolder('requests')}>Requests{requestTotal > 0 ? ` (${requestTotal})` : ''}</button>
@@ -205,8 +207,12 @@ export default function MessagesPage() {
       <section className="chat-thread" aria-label="Message thread">
         {!conversationId ? <div className="chat-thread-empty"><MessageCircle size={36} aria-hidden="true" /><h3>A conversation starts here</h3><p>Choose a conversation or review a message request.</p></div> : <>
           <header className="chat-thread-header"><Link to="/messages" className="chat-icon-button chat-mobile-back" aria-label="Back to conversations" title="Back to conversations"><ArrowLeft size={18} /></Link>
-            {knownConversation && <><PersonAvatar person={knownConversation.otherUser} /><div><h3>{knownConversation.otherUser.displayName}</h3><span className="muted">{knownConversation.status === 'accepted' ? (knownConversation.requestDirection ? 'Request accepted' : 'Conversation open') : knownConversation.status === 'pending' || knownConversation.requiresRequest ? 'Message request' : knownConversation.status === 'declined' ? 'Request declined' : 'Mutual followers'}</span></div>
-              <Link to={`/profile/${knownConversation.otherUser.id}`} className="chat-icon-button" title="View profile" aria-label={`View ${knownConversation.otherUser.displayName}'s profile`}><ArrowUpRight size={18} /></Link></>}
+            {knownConversation && <><PersonAvatar person={knownConversation.otherUser} /><div className="chat-thread-person">
+              <div className="chat-thread-name"><h3>{knownConversation.otherUser.displayName}</h3>
+                <Link to={`/profile/${knownConversation.otherUser.id}`} className="chat-icon-button" title="Visit profile" aria-label={`View ${knownConversation.otherUser.displayName}'s profile`}><ArrowUpRight size={16} /></Link>
+              </div>
+              <span className="muted">{knownConversation.isBlocked ? (knownConversation.blockedByYou ? 'You blocked this user' : 'Messaging unavailable') : knownConversation.status === 'accepted' ? (knownConversation.requestDirection ? 'Request accepted' : 'Conversation open') : knownConversation.status === 'pending' || knownConversation.requiresRequest ? 'Message request' : knownConversation.status === 'declined' ? 'Request declined' : 'Mutual followers'}</span></div>
+              <ConversationOptions key={knownConversation.id} conversation={knownConversation} token={token} onChanged={() => refresh(knownConversation.id)} /></>}
           </header>
           <div className="chat-history" ref={scroller} onScroll={() => {
             const element = scroller.current;
@@ -235,12 +241,13 @@ export default function MessagesPage() {
             <div><button className="button" type="button" disabled={deciding || expired} onClick={() => void decide('accepted')}><Check size={16} aria-hidden="true" />Accept</button>
               <button className="chat-decline-button" type="button" disabled={deciding || expired} onClick={() => void decide('declined')}><X size={16} aria-hidden="true" />Decline</button></div>
           </div>}
-          {outgoingRequest && <p className="chat-paused" role="status">{canCompose ? 'Send one introduction with your request.' : 'Request pending. You can send more messages once it is accepted.'}</p>}
-          {knownConversation?.status === 'declined' && <p className="chat-paused" role="status">This request was declined. New messages are disabled.</p>}
+          {knownConversation?.isBlocked && <p className="chat-paused" role="status">{knownConversation.blockedByYou ? 'You blocked this user. Unblock them in conversation options to allow a new message request.' : 'Messaging with this account is unavailable.'}</p>}
+          {!knownConversation?.isBlocked && outgoingRequest && <p className="chat-paused" role="status">{canCompose ? 'Send one introduction with your request.' : 'Request pending. You can send more messages once it is accepted.'}</p>}
+          {!knownConversation?.isBlocked && knownConversation?.status === 'declined' && <p className="chat-paused" role="status">This request was declined. New messages are disabled.</p>}
           {sendError && <p role="alert" className="chat-send-error">{sendError}</p>}
           {knownConversation && !incomingRequest && knownConversation.status !== 'declined' && <form className="chat-composer" onSubmit={submit}>
             <label htmlFor="chat-message" className="chat-sender-label">Message {knownConversation.otherUser.displayName}</label>
-            <textarea id="chat-message" rows={2} maxLength={2000} value={draft} disabled={!canCompose} placeholder={canCompose ? 'Write a message...' : outgoingRequest ? 'Waiting for acceptance' : 'Messaging is paused'}
+            <textarea id="chat-message" rows={2} maxLength={2000} value={draft} disabled={!canCompose} placeholder={knownConversation.isBlocked ? 'Messaging unavailable' : canCompose ? 'Write a message...' : outgoingRequest ? 'Waiting for acceptance' : 'Messaging is paused'}
               onChange={(event) => setDrafts((previous) => ({ ...previous, [conversationId]: event.target.value }))}
               onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
             <div><span className="muted">{draft.length}/2000</span><button className="button" type="submit" disabled={!canCompose || !draft.trim()}><Send size={16} aria-hidden="true" />{outgoingRequest ? 'Send request' : 'Send'}</button></div>

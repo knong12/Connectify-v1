@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js';
+import { assertContactAllowed, lockUserPair } from './blockService.js';
 
 export async function getUserProfileById(userId: string) {
   // GET /api/me.
@@ -50,7 +51,10 @@ export async function followUser(followerId: string, followingId: string) {
     throw new Error('You cannot follow yourself.');
   }
 
-  return prisma.follow.upsert({
+  return prisma.$transaction(async tx => {
+    await lockUserPair(tx, followerId, followingId);
+    await assertContactAllowed(followerId, followingId, tx);
+    return tx.follow.upsert({
     where: {
       followerId_followingId: {
         followerId,
@@ -62,6 +66,7 @@ export async function followUser(followerId: string, followingId: string) {
       followerId,
       followingId
     }
+    });
   });
 }
 
