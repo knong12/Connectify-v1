@@ -60,16 +60,9 @@ export type SharedMusicItem = {
   name: string;
   imageUrl: string | null;
   windows: { timeRange: SpotifyTimeRange; yourRank: number; theirRank: number }[];
-};
-
-export type MatchSignal = {
-  kind: 'artists' | 'tracks';
-  timeRange: SpotifyTimeRange;
-  yourCount: number;
-  theirCount: number;
-  sharedCount: number;
-  pointsPerItem: number;
   contribution: number;
+  yourWindows: { timeRange: SpotifyTimeRange; rank: number }[];
+  theirWindows: { timeRange: SpotifyTimeRange; rank: number }[];
 };
 
 export type MatchesResponse = {
@@ -81,17 +74,19 @@ export type MatchesResponse = {
     bio: string | null;
     favoriteArtistNote: string | null;
     isFollowing: boolean;
-    score: number;
+    score: number | null;
     sharedArtists: number;
     sharedTracks: number;
     sharedArtistNames: string[];
     sharedTrackNames: string[];
     explanation: {
-      version: 'fixed-overlap-v1';
+      version: 'rank-rarity-jaccard-v1';
       status: 'ready' | 'insufficient_data';
       limitedData: boolean;
       counts: { yourArtists: number; theirArtists: number; yourTracks: number; theirTracks: number };
-      signals: MatchSignal[];
+      evidence: 'available' | 'limited' | 'insufficient';
+      rarityWeighted: boolean;
+      metrics: { intersectionWeight: number; unionWeight: number };
       sharedArtists: SharedMusicItem[];
       sharedTracks: SharedMusicItem[];
     };

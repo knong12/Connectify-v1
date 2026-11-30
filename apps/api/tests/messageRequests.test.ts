@@ -103,7 +103,7 @@ test('message request consent, concurrency, inboxes, and private notifications',
       assert.equal((await request(1, `/${id}/request`, { decision: 'accepted', requesterId: ids[1] })).status, 400);
       assert.equal((await request(1, `/${id}/request`, { decision: 'accepted' })).data.conversation.canSend, true);
       assert.equal((await request(1, `/${id}/request`, { decision: 'accepted' })).status, 200);
-      assert.equal((await request(1, `/${id}/request`, { decision: 'declined' })).status, 409);
+      assert.equal((await request(1, `/${id}/request`, { decision: 'declined' })).status, 400);
       assert.equal((await request(0, `/${id}/messages`, message('Thanks for accepting'))).status, 201);
       assert.equal((await request(1, `/${id}/messages`, message('Happy to connect'))).status, 201);
       assert.equal((await request(1)).data.requestTotal, 0);
@@ -112,30 +112,38 @@ test('message request consent, concurrency, inboxes, and private notifications',
       assert.equal(await prisma.follow.count({ where: { followerId: { in: ids }, followingId: { in: ids } } }), 0);
     });
 
-    await t.test('declined requests cannot send or restart even after following each other', async () => {
+    await t.test('ignored requests stay pending, reject decline, and can be accepted later', async () => {
       const started = await request(2, '', { targetUserId: ids[1] });
-      const declinedId = started.data.conversation.id;
-      assert.equal((await request(1, `/${declinedId}/request`, { decision: 'declined' })).status, 200);
-      assert.equal((await request(1, `/${declinedId}/request`, { decision: 'declined' })).status, 200);
+      const pendingId = started.data.conversation.id;
+      assert.equal((await request(2, `/${pendingId}/messages`, message('One introduction'))).status, 201);
+      const declinedAttempt = await request(1, `/${pendingId}/request`, { decision: 'declined' });
+      assert.equal(declinedAttempt.status, 400);
+      assert.equal(declinedAttempt.data.code, 'accept_only');
+      assert.equal((await request(1, `/${pendingId}/request`, { decision: 'declined' })).status, 400);
       await prisma.follow.createMany({ data: [
         { followerId: ids[2], followingId: ids[1] }, { followerId: ids[1], followingId: ids[2] }
       ] });
       const restarted = await request(2, '', { targetUserId: ids[1] });
-      assert.equal(restarted.data.conversation.id, declinedId);
-      assert.equal(restarted.data.conversation.status, 'declined');
-      assert.equal((await request(2, `/${declinedId}/messages`, message('Blocked'))).status, 403);
-      assert.equal((await request(1, `/${declinedId}/messages`, message('Also blocked'))).status, 403);
-      assert.equal((await request(1, `/${declinedId}/request`, { decision: 'accepted' })).status, 409);
-      assert.equal((await request(1)).data.conversations.some((row: { id: string }) => row.id === declinedId), false);
+      assert.equal(restarted.data.conversation.id, pendingId);
+      assert.equal(restarted.data.conversation.status, 'pending');
+      assert.equal((await request(2, `/${pendingId}/messages`, message('Second introduction'))).status, 403);
+      assert.equal((await request(1, `/${pendingId}/messages`, message('Reply before acceptance'))).status, 403);
+      assert.equal((await request(1, '?folder=requests')).data.conversations.some((row: { id: string }) => row.id === pendingId), true);
+      assert.equal((await request(1)).data.conversations.some((row: { id: string }) => row.id === pendingId), false);
+      assert.equal(await prisma.message.count({ where: { conversationId: pendingId } }), 1);
+      assert.equal((await request(1, `/${pendingId}/request`, { decision: 'accepted' })).status, 200);
+      assert.equal((await request(1, `/${pendingId}/messages`, message('Accepted later'))).status, 201);
     });
 
-    await t.test('competing decisions cannot overwrite one another', async () => {
+    await t.test('concurrent accepts are idempotent and a decline cannot overwrite acceptance', async () => {
       const started = await request(3, '', { targetUserId: ids[1] });
       const raceId = started.data.conversation.id;
       const results = await Promise.all([
-        request(1, `/${raceId}/request`, { decision: 'accepted' }), request(1, `/${raceId}/request`, { decision: 'declined' })
+        request(1, `/${raceId}/request`, { decision: 'accepted' }), request(1, `/${raceId}/request`, { decision: 'accepted' }),
+        request(1, `/${raceId}/request`, { decision: 'declined' })
       ]);
-      assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+      assert.deepEqual(results.map((result) => result.status).sort(), [200, 200, 400]);
+      assert.equal((await prisma.conversation.findUniqueOrThrow({ where: { id: raceId } })).status, 'accepted');
     });
 
     await t.test('opening a mutual chat then unfollowing converts only its first message into a request', async () => {

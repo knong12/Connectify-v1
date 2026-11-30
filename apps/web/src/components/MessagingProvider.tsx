@@ -4,6 +4,7 @@ import { io } from 'socket.io-client';
 import { getApiUrl } from '../lib/api';
 import { createConversation, getConversation, getInbox, type Conversation, type ChatMessage } from '../lib/messaging';
 
+//holds shared state of conversations, unread and current connection status
 type MessagingState = {
   userId: string | null; conversations: Conversation[]; unreadTotal: number; loading: boolean; loadingMore: boolean;
   error: string; connected: boolean; expired: boolean; version: number;

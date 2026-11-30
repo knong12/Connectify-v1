@@ -156,12 +156,15 @@ process.env.SPOTIFY_REDIRECT_URI ??= 'http://127.0.0.1:5000/api/auth/spotify/cal
 test('ranking excludes self, preserves following, and breaks exact ties deterministically', async (t) => {
   const { prisma } = await import('../src/lib/prisma.js');
   const { rankMatches } = await import('../src/services/matchService.js');
+  const originalBlocks = prisma.userBlock.findMany;
+  t.after(() => { prisma.userBlock.findMany = originalBlocks; });
+  prisma.userBlock.findMany = t.mock.fn(async () => []) as typeof originalBlocks;
   const user = (id: string) => ({ id, displayName: id, spotifyUserId: id, spotifyProfileImage: null, bio: null,
     favoriteArtistNote: null, following: id === 'self' ? [{ followingId: 'b' }] : [],
     favoriteArtists: [{ rank: 1, timeRange: 'short_term', artist: { spotifyId: 'a', name: 'A', imageUrl: null } }], favoriteTracks: [] });
   const original = prisma.user.findMany;
   t.after(() => { prisma.user.findMany = original; });
-  prisma.user.findMany = t.mock.fn(async () => [user('self'), user('b'), user('a')]) as typeof original;
+  prisma.user.findMany = t.mock.fn(async () => [user('self'), user('b'), user('a')]) as unknown as typeof original;
   const results = await rankMatches('self');
   assert.deepEqual(results.map((entry) => entry.userId), ['a', 'b']);
   assert.equal(results[1].isFollowing, true);
@@ -169,9 +172,12 @@ test('ranking excludes self, preserves following, and breaks exact ties determin
   assert.deepEqual(await rankMatches('missing'), []);
 });
 
-test('capped score ties rank by shared artists, not the uncapped point total', async (t) => {
+test('normalized ranking separates candidates previously tied at the legacy cap', async (t) => {
   const { prisma } = await import('../src/lib/prisma.js');
   const { rankMatches } = await import('../src/services/matchService.js');
+  const originalBlocks = prisma.userBlock.findMany;
+  t.after(() => { prisma.userBlock.findMany = originalBlocks; });
+  prisma.userBlock.findMany = t.mock.fn(async () => []) as typeof originalBlocks;
   const favorites = (ids: string[], ranges: readonly TimeRange[]) => ranges.flatMap((timeRange) =>
     ids.map((spotifyId, index) => ({ rank: index + 1, timeRange, artist: { spotifyId, name: spotifyId, imageUrl: null } })));
   const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
@@ -186,9 +192,10 @@ test('capped score ties rank by shared artists, not the uncapped point total', a
     user('self', favorites(ids, timeRanges), true),
     user('five-artists', favorites(ids.slice(0, 5), timeRanges)), // 185 uncapped points.
     user('six-artists', favorites(ids, ['short_term']), true) // 106 uncapped points.
-  ]) as typeof original;
+  ]) as unknown as typeof original;
   const results = await rankMatches('self');
-  assert.deepEqual(results.map((entry) => [entry.userId, entry.score]), [['six-artists', 100], ['five-artists', 100]]);
-  assert.equal(results[0].explanation.version, 'fixed-overlap-v1');
-  assert.equal(results[0].explanation.sharedArtists.length, 6);
+  assert.deepEqual(results.map((entry) => entry.userId), ['five-artists', 'six-artists']);
+  assert.ok(results[0].score! > results[1].score!);
+  assert.equal(results[0].explanation.version, 'rank-rarity-jaccard-v1');
+  assert.equal(results[0].explanation.sharedArtists.length, 5);
 });

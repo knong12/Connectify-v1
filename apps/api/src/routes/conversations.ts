@@ -65,7 +65,10 @@ export function createConversationRoutes(notify: Notify) {
 
   router.post('/:id/request', async (req, res) => {
     throttle(userId(req));
-    const { decision } = z.object({ decision: z.enum(['accepted', 'declined']) }).strict().parse(req.body);
+    if (req.body?.decision !== 'accepted') {
+      throw new MessagingError(400, 'accept_only', 'Accept this request or leave it pending.');
+    }
+    const { decision } = z.object({ decision: z.literal('accepted') }).strict().parse(req.body);
     const result = await respondToRequest(userId(req), idSchema.parse(req.params.id), decision);
     notify(result.members, 'inbox:changed', { conversationId: result.conversation.id });
     res.json({ conversation: result.conversation });

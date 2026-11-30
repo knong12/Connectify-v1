@@ -118,6 +118,7 @@ enum ConversationStatus {
   mutual
   pending
   accepted
+  // Legacy value retained for migration compatibility; the API cannot create it.
   declined
 }
 

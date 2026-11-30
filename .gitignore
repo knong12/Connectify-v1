@@ -8,3 +8,18 @@ dist
 coverage
 .DS_Store
 apps/api/generated
+
+# Generated reports, screenshots, workbooks and local academic materials
+/outputs/
+/docs/testing/
+/docs/diagrams/png/
+/docs/diagrams/svg/
+/docs/diagrams/index.html
+/docs/diagrams/DIAGRAMS.md
+/docs/diagrams/validation.json
+/docs/WEEKLY_PROGRESS.md
+/docs/FINAL_PRESENTATION_GUIDE.md
+/docs/PRESENTATION_REPORT.md
+/docs/SHOW_AND_TELL_3_STUDY_GUIDE.md
+/docs/FEATURE_FUNCTION_GUIDE.md
+/docs/NORMALIZED_MATCHING_PROPOSAL.md

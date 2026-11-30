@@ -103,7 +103,8 @@ export async function startConversation(userId: string, otherId: string) {
   return conversationPreview(userId, conversation.id);
 }
 
-export async function respondToRequest(userId: string, id: string, decision: 'accepted' | 'declined') {
+export async function respondToRequest(userId: string, id: string, decision: 'accepted') {
+  if (decision !== 'accepted') throw new MessagingError(400, 'accept_only', 'Accept this request or leave it pending.');
   const conversation = await requireConversation(userId, id);
   const otherId = conversation.memberAId === userId ? conversation.memberBId : conversation.memberAId;
   if (!conversation.requesterId || conversation.requesterId === userId) {

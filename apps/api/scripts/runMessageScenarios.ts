@@ -9,8 +9,10 @@ import { performance } from 'node:perf_hooks';
 import dotenv from 'dotenv';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import { getBuildInfo } from '../../../scripts/build-info.mjs';
+import { resolveMaterialsOutput } from '../../../scripts/materials-paths.mjs';
 
-type Scenario = 'Unfollowing' | 'Acceptance' | 'Decline' | 'Established chat after unfollowing';
+type Scenario = 'Unfollowing' | 'Acceptance' | 'Leave pending and accept later' | 'Established chat after unfollowing';
 type Check = { description: string; expected: unknown; actual: unknown; passed: boolean };
 type Attempt = {
   attemptId: string; round: string; scenario: Scenario; method: string;
@@ -19,7 +21,7 @@ type Attempt = {
 };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const outputDirectory = resolve(root, process.argv[2] ?? 'docs/testing/message-consent-v2');
+const outputDirectory = resolveMaterialsOutput(root, process.argv[2], 'outputs/message-consent-v2');
 const settings = dotenv.parse(await readFile(resolve(root, 'apps/api/.env')));
 const sourceUrl = process.env.TEST_DATABASE_URL ?? settings.DATABASE_URL;
 if (!sourceUrl) throw new Error('Set TEST_DATABASE_URL or configure apps/api/.env DATABASE_URL.');
@@ -36,13 +38,14 @@ process.env.SPOTIFY_CLIENT_ID = 'automated-test-no-spotify-calls';
 process.env.SPOTIFY_CLIENT_SECRET = 'automated-test-no-spotify-calls';
 process.env.SPOTIFY_REDIRECT_URI = 'http://127.0.0.1:5000/api/auth/spotify/callback';
 
-const scenarios: Scenario[] = ['Unfollowing', 'Acceptance', 'Decline', 'Established chat after unfollowing'];
+const scenarios: Scenario[] = ['Unfollowing', 'Acceptance', 'Leave pending and accept later', 'Established chat after unfollowing'];
 const attempts: Attempt[] = Array.from({ length: 5 }, (_, index) => scenarios.map((scenario, offset) => ({
   attemptId: `A${String(index * 4 + offset + 1).padStart(2, '0')}`,
   round: `R${index + 1}`, scenario, method: 'Automated HTTP + PostgreSQL integration',
   outcome: 'Blocked' as const, durationMs: null, checks: [], error: null
 }))).flat();
 const startedAt = new Date().toISOString();
+const buildInfo = await getBuildInfo();
 let cleanup = 'Not required; migration not attempted.';
 let setupError: string | null = null;
 let prisma: Awaited<typeof import('../src/lib/prisma.js')>['prisma'] | undefined;
@@ -218,20 +221,21 @@ try {
         const requests = await request(1, 'conversations?folder=requests');
         check('Accepted chat stays out of requests', requests.data.conversations.some((row: { id: string }) => row.id === conversation.id), false);
         check('Accepted chat remains in regular inbox', (await request(1, 'conversations')).data.conversations.some((row: { id: string }) => row.id === conversation.id), true);
-      } else if (attempt.scenario === 'Decline') {
+      } else if (attempt.scenario === 'Leave pending and accept later') {
         const conversation = await open();
-        check('Introduction accepted', (await request(0, `conversations/${conversation.id}/messages`, 'POST', message('Introduction to decline'))).status, 201);
-        const declined = await request(1, `conversations/${conversation.id}/request`, 'POST', { decision: 'declined' });
-        check('Recipient declines', declined.status, 200);
-        check('Declined state persists', declined.data.conversation.status, 'declined');
+        check('Introduction accepted', (await request(0, `conversations/${conversation.id}/messages`, 'POST', message('Introduction to consider later'))).status, 201);
+        check('Decline is rejected by API', (await request(1, `conversations/${conversation.id}/request`, 'POST', { decision: 'declined' })).status, 400);
+        check('Request stays pending', (await request(1, `conversations/${conversation.id}`)).data.conversation.status, 'pending');
         await followBoth();
-        check('Requester send blocked', (await request(0, `conversations/${conversation.id}/messages`, 'POST', message('Blocked followup'))).status, 403);
-        check('Recipient send blocked', (await request(1, `conversations/${conversation.id}/messages`, 'POST', message('Blocked reply'))).status, 403);
+        check('Requester second introduction blocked', (await request(0, `conversations/${conversation.id}/messages`, 'POST', message('Blocked followup'))).status, 403);
+        check('Recipient reply before acceptance blocked', (await request(1, `conversations/${conversation.id}/messages`, 'POST', message('Blocked reply'))).status, 403);
         const reopened = await open();
         check('Reopen reuses same conversation', reopened.id, conversation.id);
-        check('Reopen does not reset decline', reopened.status, 'declined');
-        check('Decline cannot be overwritten by acceptance', (await request(1, `conversations/${conversation.id}/request`, 'POST', { decision: 'accepted' })).status, 409);
+        check('Reopen leaves request pending', reopened.status, 'pending');
+        check('Request remains in Requests', (await request(1, 'conversations?folder=requests')).data.conversations.some((row: { id: string }) => row.id === conversation.id), true);
         check('No extra message persisted', await prisma.message.count({ where: { conversationId: conversation.id } }), 1);
+        check('Recipient can accept later', (await request(1, `conversations/${conversation.id}/request`, 'POST', { decision: 'accepted' })).status, 200);
+        check('Reply after delayed acceptance succeeds', (await request(1, `conversations/${conversation.id}/messages`, 'POST', message('Accepted later'))).status, 201);
       } else {
         await followBoth();
         const conversation = await open();
@@ -263,7 +267,7 @@ try {
   }
   if (process.argv.includes('--with-integration-tests')) {
     const suite = spawnSync(process.execPath, ['--import', 'tsx', '--test',
-      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts', 'apps/api/tests/messagingLimits.test.ts', 'apps/api/tests/blocking.test.ts'
+      'apps/api/tests/messageRequests.test.ts', 'apps/api/tests/messaging.test.ts', 'apps/api/tests/messagingLimits.test.ts', 'apps/api/tests/blocking.test.ts', 'apps/api/tests/acceptOnlyRequests.test.ts'
     ], { cwd: root, env: { ...process.env, RUN_MESSAGING_DB_TESTS: '1',
       MESSAGING_LIMITS_REPORT_PATH: resolve(outputDirectory, 'messaging-limits-results.json')
     }, encoding: 'utf8', timeout: 90_000 });
@@ -296,7 +300,9 @@ try {
 }
 
 const result = {
-  policyVersion: 'persistent-consent-v2', migrationChecks, profileFollowChecks, integrationSuite,
+  buildInfo,
+  sourceChangedDuringRun: (await getBuildInfo()).sourceFingerprint !== buildInfo.sourceFingerprint,
+  policyVersion: 'accept-only-requests-v3', migrationChecks, profileFollowChecks, integrationSuite,
   startedAt, finishedAt: new Date().toISOString(), method: 'Automated HTTP + real PostgreSQL integration',
   humanTesters: 0, humanTaskAttempts: 0, automatedRounds: 5,
   scope: 'Real Express routes, auth middleware, follow operations, messaging services and isolated PostgreSQL schema. No browser usability, real Spotify, or live socket delivery measured.',

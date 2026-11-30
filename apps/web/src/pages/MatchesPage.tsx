@@ -30,7 +30,10 @@ function Evidence({ items, kind }: { items: SharedMusicItem[]; kind: 'artists' |
       <div className="overlap-ranks">
         {item.windows.length ? item.windows.map((window) => <span key={window.timeRange}>
           {windows[window.timeRange]} <strong>#{window.yourRank}</strong> you / <strong>#{window.theirRank}</strong> them
-        </span>) : <span>Appears in both profiles at different listening windows</span>}
+        </span>) : <>
+          <span>You: {item.yourWindows.map(window => `${windows[window.timeRange]} #${window.rank}`).join(', ')}</span>
+          <span>Them: {item.theirWindows.map(window => `${windows[window.timeRange]} #${window.rank}`).join(', ')}</span>
+        </>}
       </div>
     </li>)}
   </ul>;
@@ -42,7 +45,8 @@ function MatchCard({ match, pending, error, onFollow }: {
   const [musicKind, setMusicKind] = useState<'artists' | 'tracks'>(match.sharedArtists > 0 ? 'artists' : 'tracks');
   const { explanation } = match;
   const ready = explanation.status === 'ready';
-  const samples = [...explanation.sharedArtists, ...explanation.sharedTracks].slice(0, 3);
+  const samples = [...explanation.sharedArtists, ...explanation.sharedTracks]
+    .sort((a, b) => b.contribution - a.contribution || a.spotifyId.localeCompare(b.spotifyId)).slice(0, 3);
   return <article className="card overlap-card" aria-label={`Music connection with ${match.displayName}`}>
     <header className="overlap-card-header">
       <Link to={`/profile/${encodeURIComponent(match.userId)}`} className="overlap-person">
@@ -60,7 +64,7 @@ function MatchCard({ match, pending, error, onFollow }: {
     </div>
 
     {explanation.limitedData && <p className="overlap-data-note"><Info size={16} aria-hidden="true" />
-      {ready ? 'Some listening data is missing, so there may be more music you share.' : 'Both people need synced listening data to find shared favorites.'}
+      {ready ? 'Limited shared listening evidence. This connection may change as more listening data is available.' : 'Both people need synced listening data to find shared favorites.'}
     </p>}
 
     <details className="overlap-disclosure">

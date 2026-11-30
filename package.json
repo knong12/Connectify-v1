@@ -1,7 +1,7 @@
 {
   "name": "connectify-v2",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0-dev.0",
   "workspaces": [
     "apps/web",
     "apps/api"
@@ -9,7 +9,10 @@
   "scripts": {
     "dev:web": "npm run dev --workspace web",
     "dev:api": "npm run dev --workspace api",
-    "build": "npm run build --workspace web && npm run build --workspace api"
+    "build": "npm run build --workspace web && npm run build --workspace api",
+    "version:info": "node scripts/version-info.mjs",
+    "version:snapshot": "node scripts/version-info.mjs --snapshot",
+    "test:version": "node --test scripts/version-info.test.mjs"
   },
   "allowScripts": {
     "@prisma/client@6.19.3": true,

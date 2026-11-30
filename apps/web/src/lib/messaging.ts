@@ -19,11 +19,12 @@ export class ChatRequestError extends Error {
   constructor(public code: string, public status: number, message: string) { super(message); }
 }
 
+//request helper, 
 async function request<T>(token: string, path: string, body?: unknown) {
   let response: Response;
   try {
     response = await fetch(`${getApiUrl()}/api/conversations${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
+      method: body === undefined ? 'GET' : 'POST', //if body is undefined choose get, if not choose post
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15_000)
     });
@@ -44,5 +45,5 @@ export const postMessage = (token: string, id: string, body: string, clientMessa
   `/${encodeURIComponent(id)}/messages`, { body, clientMessageId });
 export const markRead = (token: string, id: string, throughMessageId: number) => request<{ success: boolean }>(token,
   `/${encodeURIComponent(id)}/read`, { throughMessageId });
-export const respondToRequest = (token: string, id: string, decision: 'accepted' | 'declined') =>
-  request<{ conversation: Conversation }>(token, `/${encodeURIComponent(id)}/request`, { decision });
+export const respondToRequest = (token: string, id: string) =>
+  request<{ conversation: Conversation }>(token, `/${encodeURIComponent(id)}/request`, { decision: 'accepted' });

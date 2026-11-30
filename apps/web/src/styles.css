@@ -1165,7 +1165,6 @@ body:has(.home-shell) { background: #f7f9f6; }
 .chat-request-actions p { margin: 0 0 0.7rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 .chat-request-actions > div { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .chat-request-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 40px; margin: 0; padding: 0.5rem 0.8rem; border-radius: 6px; font: inherit; font-size: 0.85rem; }
-.chat-decline-button { border: 1px solid var(--chat-line); background: var(--chat-surface); color: var(--chat-text); cursor: pointer; }
 .chat-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: 0 0 34px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 .chat-icon-button:hover { background: var(--chat-soft); }
 .chat-inbox-note { padding: 0 1rem; font-size: 0.85rem; line-height: 1.5; }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowDown, ArrowUpRight, Check, X, MessageCircle, RefreshCw, Send } from 'lucide-react';
+import { ArrowLeft, ArrowDown, ArrowUpRight, Check, MessageCircle, RefreshCw, Send } from 'lucide-react';
 import { useMessaging } from '../components/MessagingProvider';
 import ConversationOptions from '../components/ConversationOptions';
 import BlockedAccounts from '../components/BlockedAccounts';
@@ -159,16 +159,16 @@ export default function MessagesPage() {
     void send(outgoing);
   }
 
-  async function decide(decision: 'accepted' | 'declined') {
+  async function acceptRequest() {
     if (!token || !conversationId || deciding) return;
     const id = conversationId;
     setDeciding(true); setSendError('');
     try {
-      const result = await respondToRequest(token, id, decision);
+      const result = await respondToRequest(token, id);
       if (activeToken.current !== token || activeId.current !== id) return;
       setThread((previous) => previous.id === id ? { ...previous, conversation: result.conversation } : previous);
       await refresh(id);
-      setFolder(decision === 'accepted' ? 'inbox' : 'requests');
+      setFolder('inbox');
     } catch (error) {
       if (activeToken.current === token && activeId.current === id) {
         setSendError(error instanceof Error ? error.message : 'Could not update this request.');
@@ -237,9 +237,8 @@ export default function MessagesPage() {
           </div>
           {hasNewMessages && <button className="chat-new-messages" type="button" onClick={() => { nearBottom.current = true; if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; setHasNewMessages(false); acknowledgeRead(); }}><ArrowDown size={14} />New messages</button>}
           {incomingRequest && <div className="chat-request-actions">
-            <p>{knownConversation.otherUser.displayName} wants to message you.</p>
-            <div><button className="button" type="button" disabled={deciding || expired} onClick={() => void decide('accepted')}><Check size={16} aria-hidden="true" />Accept</button>
-              <button className="chat-decline-button" type="button" disabled={deciding || expired} onClick={() => void decide('declined')}><X size={16} aria-hidden="true" />Decline</button></div>
+            <p>{knownConversation.otherUser.displayName} wants to message you. You can leave this request here and accept it later.</p>
+            <div><button className="button" type="button" disabled={deciding || expired} onClick={() => void acceptRequest()}><Check size={16} aria-hidden="true" />{deciding ? 'Accepting...' : 'Accept'}</button></div>
           </div>}
           {knownConversation?.isBlocked && <p className="chat-paused" role="status">{knownConversation.blockedByYou ? 'You blocked this user. Unblock them in conversation options to allow a new message request.' : 'Messaging with this account is unavailable.'}</p>}
           {!knownConversation?.isBlocked && outgoingRequest && <p className="chat-paused" role="status">{canCompose ? 'Send one introduction with your request.' : 'Request pending. You can send more messages once it is accepted.'}</p>}
