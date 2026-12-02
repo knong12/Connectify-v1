@@ -9,6 +9,10 @@ coverage
 .DS_Store
 apps/api/generated
 
+# Keep private documentation local until it is ready to publish.
+/docs/
+/README.md
+
 # Generated reports, screenshots, workbooks and local academic materials
 /outputs/
 /docs/testing/
